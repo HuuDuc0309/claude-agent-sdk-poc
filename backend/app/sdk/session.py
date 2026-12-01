@@ -1,0 +1,129 @@
+"""Phase 2: một phiên chat = một ClaudeSDKClient sống lâu.
+
+Vì sao có file này?
+- `query()` (phase 1) spawn một process mới mỗi lần và kết thúc khi có
+  ResultMessage. Không gửi tiếp được message thứ hai trong cùng lượt.
+- `ClaudeSDKClient` giữ subprocess sống: connect() một lần, query() nhiều lần,
+  nhận message bất cứ lúc nào. Đó là điều kiện để chat + interrupt + HITL.
+
+Kiến trúc:
+    WebSocket ──send()──> inbox (asyncio.Queue)
+                              │
+                        _pump()  ──query()──> Claude Code CLI
+                              │
+                        receive_messages() ──to_events()──> event sink ──> WebSocket
+
+QUY TẮC VÀNG: chỉ có ĐÚNG MỘT task (`_pump`) được gọi `receive_messages()`.
+Task thứ hai đọc cùng reader sẽ cướp message của task còn lại.
+
+Lifecycle:
+    start()  -> connect() + spawn _pump
+    send()   -> đẩy prompt vào inbox (query() nằm trong _pump, không nằm ở đây,
+                để mọi lệnh gửi tới CLI đi tuần tự qua một chỗ)
+    stop()   -> đóng inbox, _pump gửi "interrupt", disconnect(), báo sink
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Awaitable, Callable
+
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
+
+from app.config import settings
+from app.schemas import ClientCommand, ServerEvent
+from app.sdk.events import to_events
+
+logger = logging.getLogger(__name__)
+
+EventSink = Callable[[ServerEvent], Awaitable[None]]
+
+
+class ChatSession:
+    def __init__(self, sink: EventSink, session_id: str | None = None) -> None:
+        self.id = session_id or uuid.uuid4().hex
+        self._sink = sink
+        self._client: ClaudeSDKClient | None = None
+        # sdk_session_id = id do Claude Code cấp; cần để resume (phase 7)
+        self.sdk_session_id: str | None = None
+        self._inbox: asyncio.Queue[ClientCommand] = asyncio.Queue()
+        self._pump_task: asyncio.Task[None] | None = None
+        self._closed = False
+        self._init_sent = False  # CLI gửi init lại mỗi lượt; UI chỉ cần bản đầu
+
+    # ---------------------------------------------------------------- options
+    def _options(self) -> ClaudeAgentOptions:
+        return ClaudeAgentOptions(
+            cwd=settings.workdir,
+            model=settings.model,
+            permission_mode=settings.permission_mode,  # type: ignore[arg-type]
+            allowed_tools=settings.allowed_tools,
+            setting_sources=["project"],  # nạp .claude/commands -> slash commands
+        )
+
+    # ---------------------------------------------------------------- lifecycle
+    async def start(self) -> None:
+        self._client = ClaudeSDKClient(options=self._options())
+        await self._client.connect()  # không có prompt -> chỉ mở kết nối
+        self._pump_task = asyncio.create_task(self._pump(), name=f"pump-{self.id}")
+        await self._emit("ready", {"session_id": self.id})
+
+    async def stop(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        await self._inbox.put(ClientCommand(type="interrupt"))
+        if self._pump_task:
+            try:
+                # _pump tự gọi disconnect() (đóng subprocess) trong finally.
+                await asyncio.wait_for(self._pump_task, timeout=15)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                self._pump_task.cancel()
+        # Để event loop kịp đóng pipe của subprocess trước khi test/loop tắt.
+        await asyncio.sleep(0.1)
+        await self._emit("system", {"subtype": "session_closed"})
+
+    # ---------------------------------------------------------------- public API
+    async def send(self, command: ClientCommand) -> None:
+        """Nhận lệnh từ WebSocket. Không await CLI ở đây (xem _pump)."""
+        if self._closed:
+            return
+        await self._inbox.put(command)
+
+    # ---------------------------------------------------------------- internals
+    async def _pump(self) -> None:
+        """Vòng lặp duy nhất giao tiếp với CLI."""
+        assert self._client is not None
+        try:
+            while True:
+                command = await self._inbox.get()
+                if self._closed or command.type == "interrupt":
+                    break
+                if command.type == "user_message" and command.text:
+                    await self._client.query(command.text)
+
+                # Nhận message cho tới ResultMessage = hết một lượt.
+                async for msg in self._client.receive_response():
+                    for event in to_events(msg):
+                        if event.type == "init":
+                            self.sdk_session_id = event.session_id
+                            if self._init_sent:
+                                continue  # bỏ init lặp lại của các lượt sau
+                            self._init_sent = True
+                        await self._sink(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — báo lỗi cho UI rồi dừng
+            logger.exception("pump failed for session %s", self.id)
+            await self._emit("error", {"message": f"{type(exc).__name__}: {exc}"})
+        finally:
+            if self._client:
+                await self._client.disconnect()
+                self._client = None
+                await asyncio.sleep(0)  # để transport đóng pipe trước khi loop tắt
+
+    async def _emit(self, event_type: str, data: dict) -> None:
+        # ServerEvent của pydantic tự validate `type` theo Literal.
+        await self._sink(ServerEvent(type=event_type, session_id=self.id, data=data))  # type: ignore[arg-type]

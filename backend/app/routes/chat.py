@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
@@ -25,10 +27,13 @@ from claude_agent_sdk import (
     UserMessage,
     query,
 )
-from fastapi import APIRouter
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.config import settings
-from app.schemas import ChatRequest, ChatResponse, ContentItem
+from app.schemas import ChatRequest, ChatResponse, ClientCommand, ContentItem, ServerEvent
+from app.sdk.manager import manager
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -86,3 +91,38 @@ async def chat(req: ChatRequest) -> ChatResponse:
             resp.errors = msg.errors or []
 
     return resp
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — WebSocket, mỗi kết nối = một ChatSession sống lâu
+# ---------------------------------------------------------------------------
+@router.get("/sessions")
+async def list_sessions() -> list[dict]:
+    return [{"id": s.id, "sdk_session_id": s.sdk_session_id} for s in manager.all()]
+
+
+@router.websocket("/ws/chat")
+async def ws_chat(websocket: WebSocket) -> None:
+    """Bất đồng bộ hai chiều trên một kết nối.
+
+    Vòng đọc (client -> server) là một task riêng, chạy song song với _pump
+    của session. Nếu để _pump vừa đọc WebSocket vừa đọc SDK, message tool
+    result sẽ bị giữ lại cho tới khi người dùng gõ tiếp — không được.
+    """
+    await websocket.accept()
+
+    async def sink(event: ServerEvent) -> None:
+        await websocket.send_json(event.model_dump())
+
+    session = await manager.create(sink)
+    try:
+        while True:
+            raw = await websocket.receive_json()
+            command = ClientCommand.model_validate(raw)
+            await session.send(command)
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001
+        logger.exception("websocket loop failed")
+    finally:
+        await manager.close(session.id)

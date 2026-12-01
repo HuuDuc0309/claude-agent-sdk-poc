@@ -62,6 +62,9 @@ EventType = Literal[
     "permission_resolved",  # phase 5
     "hook_event",         # phase 6
     "stream_delta",       # phase 8
+    "system",             # SystemMessage khác init (compact_boundary, status...)
+    "thinking_progress",  # thinking_tokens: chỉ tiến độ, không phải nội dung
+    "rate_limit",         # RateLimitEvent
 ]
 
 
