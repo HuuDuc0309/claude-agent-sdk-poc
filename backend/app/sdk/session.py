@@ -94,7 +94,7 @@ class ChatSession:
 
     # ---------------------------------------------------------------- internals
     async def _pump(self) -> None:
-        """Vòng lặp duy nhất giao tiếp với CLI."""
+        """Vòng lặp DUY NHẤT giao tiếp với CLI (xem module docstring)."""
         assert self._client is not None
         try:
             while True:

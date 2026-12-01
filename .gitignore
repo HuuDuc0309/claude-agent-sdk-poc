@@ -23,3 +23,5 @@ Thumbs.db
 # Agent artefacts
 .agent-sessions/
 *.log
+# TS incremental build info
+*.tsbuildinfo
