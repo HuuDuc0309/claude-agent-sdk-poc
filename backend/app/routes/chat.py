@@ -119,10 +119,24 @@ async def ws_chat(websocket: WebSocket) -> None:
         while True:
             raw = await websocket.receive_json()
             command = ClientCommand.model_validate(raw)
+
+            # Permission response đi thẳng tới broker, KHÔNG qua inbox:
+            # trong lúc một lượt đang chạy, _pump đang bận bên trong
+            # receive_response() nên sẽ không đọc inbox kịp.
+            if command.type == "permission_response":
+                if command.request_id:
+                    session.permissions.resolve(
+                        command.request_id,
+                        command.behavior or "deny",
+                        command.message,
+                    )
+                continue
+
             await session.send(command)
     except WebSocketDisconnect:
         pass
     except Exception:  # noqa: BLE001
         logger.exception("websocket loop failed")
     finally:
+        session.permissions.deny_all("Phiên đã đóng.")
         await manager.close(session.id)

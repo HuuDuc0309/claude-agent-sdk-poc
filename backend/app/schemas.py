@@ -58,8 +58,8 @@ EventType = Literal[
     "tool_result",        # ToolResultBlock (nằm trong UserMessage)
     "result",             # ResultMessage: cost, duration, turns
     "error",              # lỗi phía backend
-    "permission_request",  # phase 5
-    "permission_resolved",  # phase 5
+    "permission_request",  # phase 5: tool chờ duyệt
+    "permission_resolved",  # phase 5: đã có quyết định
     "hook_event",         # phase 6
     "stream_delta",       # phase 8
     "system",             # SystemMessage khác init (compact_boundary, status...)

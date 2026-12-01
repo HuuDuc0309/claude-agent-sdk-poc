@@ -12,7 +12,9 @@ export type EventType =
   | "error"
   | "system"
   | "thinking_progress"
-  | "rate_limit";
+  | "rate_limit"
+  | "permission_request"
+  | "permission_resolved";
 
 export interface ServerEvent {
   type: EventType;
@@ -23,7 +25,27 @@ export interface ServerEvent {
 
 export type ClientCommand =
   | { type: "user_message"; text: string }
-  | { type: "interrupt" };
+  | { type: "interrupt" }
+  | {
+      type: "permission_response";
+      request_id: string;
+      behavior: "allow" | "deny";
+      message?: string | null;
+    };
+
+/** Tool đang chờ người dùng duyệt (phase 5). */
+export interface PermissionRequest {
+  request_id: string;
+  tool_name: string;
+  tool_input: Record<string, unknown>;
+  title?: string | null;
+  description?: string | null;
+  blocked_path?: string | null;
+  agent_id?: string | null;
+  /** "pending" khi vừa tới, "resolved" sau khi bấm. */
+  status: "pending" | "resolved";
+  behavior?: "allow" | "deny";
+}
 
 // ---- Kiểu item đã được UI chuẩn hoá từ event ----
 export interface TextItem {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ChatItem,
   ClientCommand,
+  PermissionRequest,
   ResultSummary,
   ServerEvent,
   SessionInfo,
@@ -31,6 +32,8 @@ export function useChatSession() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false); // đang có lượt chạy
   const [thinkingTokens, setThinkingTokens] = useState(0);
+  // Phase 5: hàng đợi yêu cầu duyệt tool. Chỉ hiển thị cái đầu tiên.
+  const [approvals, setApprovals] = useState<PermissionRequest[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const busyRef = useRef(false);
@@ -174,6 +177,32 @@ export function useChatSession() {
           }
           break;
 
+        case "permission_request":
+          setApprovals((prev) => [
+            ...prev,
+            {
+              request_id: event.data.request_id,
+              tool_name: event.data.tool_name,
+              tool_input: event.data.tool_input ?? {},
+              title: event.data.title,
+              description: event.data.description,
+              blocked_path: event.data.blocked_path,
+              agent_id: event.data.agent_id,
+              status: "pending",
+            },
+          ]);
+          break;
+
+        case "permission_resolved":
+          setApprovals((prev) =>
+            prev.map((a) =>
+              a.request_id === event.data.request_id
+                ? { ...a, status: "resolved", behavior: event.data.behavior }
+                : a,
+            ),
+          );
+          break;
+
         default:
           break; // ready / rate_limit: chưa cần hiển thị
       }
@@ -226,7 +255,30 @@ export function useChatSession() {
 
   const interrupt = useCallback(() => send({ type: "interrupt" }), [send]);
 
-  return { status, session, turns, busy, thinkingTokens, sendMessage, interrupt };
+  /** Trả lời một yêu cầu duyệt. Future phía backend sẽ mở khoá CLI ngay. */
+  const respondToApproval = useCallback(
+    (requestId: string, behavior: "allow" | "deny", message?: string) => {
+      setApprovals((prev) =>
+        prev.map((a) =>
+          a.request_id === requestId ? { ...a, status: "resolved", behavior } : a,
+        ),
+      );
+      send({ type: "permission_response", request_id: requestId, behavior, message });
+    },
+    [send],
+  );
+
+  return {
+    status,
+    session,
+    turns,
+    busy,
+    thinkingTokens,
+    approvals,
+    sendMessage,
+    interrupt,
+    respondToApproval,
+  };
 }
 
 // ---------------------------------------------------------------------------

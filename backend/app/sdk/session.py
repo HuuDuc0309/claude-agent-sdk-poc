@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -35,10 +36,16 @@ from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from app.config import settings
 from app.schemas import ClientCommand, ServerEvent
 from app.sdk.events import to_events
+from app.sdk.permissions import PermissionBroker
 
 logger = logging.getLogger(__name__)
 
 EventSink = Callable[[ServerEvent], Awaitable[None]]
+
+# thinking_tokens bắn cực nhiều (1 event vài token, hàng trăm/lượt). Đo trên máy:
+# ~77 event cho 261 token. UI chỉ cần biết "đang tiến", nên throttle lại.
+THINKING_EMIT_EVERY_TOKENS = 25
+THINKING_EMIT_EVERY_SECONDS = 0.25
 
 
 class ChatSession:
@@ -52,6 +59,11 @@ class ChatSession:
         self._pump_task: asyncio.Task[None] | None = None
         self._closed = False
         self._init_sent = False  # CLI gửi init lại mỗi lượt; UI chỉ cần bản đầu
+        # Phase 5: broker chờ người dùng duyệt tool (xem sdk/permissions.py).
+        self.permissions = PermissionBroker(self._emit, settings.permission_timeout)
+        # throttle riêng cho thinking_progress (xem hằng số ở đầu file)
+        self._last_thinking_tokens = 0
+        self._last_thinking_at = 0.0
 
     # ---------------------------------------------------------------- options
     def _options(self) -> ClaudeAgentOptions:
@@ -61,6 +73,7 @@ class ChatSession:
             permission_mode=settings.permission_mode,  # type: ignore[arg-type]
             allowed_tools=settings.allowed_tools,
             setting_sources=["project"],  # nạp .claude/commands -> slash commands
+            can_use_tool=self.permissions.can_use_tool,  # phase 5
         )
 
     # ---------------------------------------------------------------- lifecycle
@@ -106,6 +119,7 @@ class ChatSession:
                 self._pump_task.cancel()
         # Để event loop kịp đóng pipe của subprocess trước khi test/loop tắt.
         await asyncio.sleep(0.1)
+        self.permissions.deny_all()  # đừng để callback nào treo lại
         await self._emit("system", {"subtype": "session_closed"})
 
     # ---------------------------------------------------------------- public API
@@ -126,6 +140,8 @@ class ChatSession:
                     break
                 if command.type == "user_message" and command.text:
                     await self._client.query(command.text)
+                    self._last_thinking_tokens = 0  # counter reset mỗi lượt
+                    self._last_thinking_at = 0.0
 
                 # Nhận message cho tới ResultMessage = hết một lượt.
                 async for msg in self._client.receive_response():
@@ -135,6 +151,10 @@ class ChatSession:
                             if self._init_sent:
                                 continue  # bỏ init lặp lại của các lượt sau
                             self._init_sent = True
+                        if event.type == "thinking_progress" and not self._should_emit_thinking(
+                            int(event.data.get("tokens") or 0)
+                        ):
+                            continue
                         await self._sink(event)
         except asyncio.CancelledError:
             raise
@@ -150,3 +170,19 @@ class ChatSession:
     async def _emit(self, event_type: str, data: dict) -> None:
         # ServerEvent của pydantic tự validate `type` theo Literal.
         await self._sink(ServerEvent(type=event_type, session_id=self.id, data=data))  # type: ignore[arg-type]
+
+    def _should_emit_thinking(self, tokens: int) -> bool:
+        """thinking_tokens là counter LUỸ KẾ trong một lượt (reset mỗi lượt).
+
+        Chỉ gửi khi nhảy thêm >= 25 token hoặc đã qua 250ms — đủ mượt cho
+        indicator, không spam WebSocket.
+        """
+        now = time.monotonic()
+        if (
+            tokens - self._last_thinking_tokens >= THINKING_EMIT_EVERY_TOKENS
+            or now - self._last_thinking_at >= THINKING_EMIT_EVERY_SECONDS
+        ):
+            self._last_thinking_tokens = tokens
+            self._last_thinking_at = now
+            return True
+        return False
