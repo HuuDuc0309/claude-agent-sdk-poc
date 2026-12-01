@@ -47,12 +47,27 @@ Mở http://localhost:5173
 ## Học theo phase
 
 Mỗi phase là **một commit riêng** trên nhánh `main`, code tăng dần từ ít đến nhiều.
-Xem [PHASES.md](PHASES.md) để biết thứ tự, file nào được thêm, và commit để checkout.
+👉 **Bắt đầu đọc tại [docs/README.md](docs/README.md)** — mỗi phase có một
+walkthrough chi tiết (đọc file nào, vì sao, cạm bẫy đã gặp, câu hỏi tự kiểm tra).
 
 ```bash
-git log --oneline          # xem danh sách phase
+git tag                    # danh sách phase
+git show phase-2-websocket # đúng phần thay đổi của phase đó
 git checkout phase-3-ui    # nhảy tới phase 3
 ```
+
+| Phase | Tag | Nội dung |
+|---|---|---|
+| — | — | [Tổng quan](docs/00-overview.md) · [Wire protocol](docs/protocol.md) |
+| 0 | `phase-0-scaffold` | Config, `/health`, workspace |
+| 1 | `phase-1-oneshot` | `query()` một lần |
+| 2 | `phase-2-websocket` | `ClaudeSDKClient` + WebSocket |
+| 3 | `phase-3-ui` | React TS chat UI |
+| 4 | `phase-4-slash` | Slash commands |
+| 5 | `phase-5-hitl` | Human-in-the-loop |
+
+Phase 6–8 (hooks, resume session, token streaming) đang được xây tiếp — xem
+[PHASES.md](PHASES.md) cho kế hoạch.
 
 ## Cấu trúc
 
