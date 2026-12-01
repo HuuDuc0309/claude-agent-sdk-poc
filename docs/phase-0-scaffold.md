@@ -113,7 +113,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env      # cp trên macOS/Linux
-uvicorn app.main:app --reload --port 8000
+python run.py               # Windows: KHÔNG dùng uvicorn --reload (xem dưới)
 ```
 
 Mở một terminal khác:
@@ -123,6 +123,26 @@ curl http://127.0.0.1:8000/health
 ```
 
 Kỳ vọng: JSON có `status: "ok"`, đúng `workdir`, đúng `allowed_tools`.
+
+### Cạm bẫy Windows: `--reload` phá SDK
+
+Triệu chứng: mở chat là `NotImplementedError` ở
+`asyncio/base_events.py::_make_subprocess_transport`, kèm SDK không tìm thấy
+Claude Code.
+
+Nguyên nhân (đọc `uvicorn/config.py`):
+
+```python
+@property
+def use_subprocess(self) -> bool:
+    return bool(self.reload or self.workers > 1)
+```
+
+Có `--reload` → uvicorn chọn `SelectorEventLoop` trên Windows; loop này
+**không hỗ trợ subprocess**, mà Agent SDK spawn CLI bằng subprocess.
+
+Cách sửa: `python run.py` — file này đặt `WindowsProactorEventLoopPolicy()`
+và cảnh báo nếu bạn cố dùng `--reload`. Linux/macOS không bị.
 
 ## 0.6 Câu hỏi tự kiểm tra
 

@@ -34,7 +34,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env                  # macOS/Linux: cp .env.example .env
-uvicorn app.main:app --reload --port 8000
+python run.py                           # ← dùng run.py, KHÔNG dùng --reload trên Windows
 
 # 2. Frontend (terminal khác)
 cd frontend
@@ -43,6 +43,12 @@ npm run dev
 ```
 
 Mở http://localhost:5173
+
+> **Windows:** không chạy `uvicorn --reload`. Cờ đó buộc uvicorn dùng
+> `SelectorEventLoop`, mà loop này **không spawn được subprocess** → SDK báo
+> `NotImplementedError` khi mở chat. `python run.py` đặt đúng
+> `ProactorEventLoop` và hỗ trợ `--port=`.
+> Linux/macOS thì `uvicorn app.main:app --reload` bình thường.
 
 ## Học theo phase
 
