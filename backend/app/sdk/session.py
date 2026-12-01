@@ -68,7 +68,30 @@ class ChatSession:
         self._client = ClaudeSDKClient(options=self._options())
         await self._client.connect()  # không có prompt -> chỉ mở kết nối
         self._pump_task = asyncio.create_task(self._pump(), name=f"pump-{self.id}")
-        await self._emit("ready", {"session_id": self.id})
+        await self._emit("ready", await self._server_info())
+
+    async def _server_info(self) -> dict:
+        """get_server_info() có sẵn ngay sau connect(), trước lượt đầu tiên.
+
+        Khác init message: nó kèm mô tả và argumentHint cho từng slash command,
+        nên UI dựng được palette đầy đủ mà không phải chờ user gõ câu đầu.
+        """
+        assert self._client is not None
+        try:
+            info = await self._client.get_server_info() or {}
+        except Exception as exc:  # noqa: BLE001 — không chặn session nếu lỗi
+            logger.warning("get_server_info failed: %s", exc)
+            return {"model": settings.model, "tools": [], "slash_commands": []}
+        return {
+            "model": settings.model or info.get("model"),
+            "cwd": str(settings.workdir),
+            "permission_mode": info.get("current_permission_mode", settings.permission_mode),
+            # Danh sách tool TỰ CHẠY (không phải toàn bộ tool khả dụng).
+            "tools": settings.allowed_tools,
+            "slash_commands": info.get("commands", []),
+            "output_style": info.get("output_style"),
+            "claude_code_version": info.get("claude_code_version"),
+        }
 
     async def stop(self) -> None:
         if self._closed:

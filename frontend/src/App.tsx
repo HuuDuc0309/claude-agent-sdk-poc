@@ -36,7 +36,12 @@ export function App() {
           )}
         </div>
       </div>
-      <Composer disabled={busy || status !== "ready"} onSend={sendMessage} onInterrupt={interrupt} />
+      <Composer
+        disabled={busy || status !== "ready"}
+        onSend={sendMessage}
+        onInterrupt={interrupt}
+        commands={session?.slashCommands ?? []}
+      />
     </Shell>
   );
 }

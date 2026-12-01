@@ -47,18 +47,37 @@ export function useChatSession() {
     (event: ServerEvent) => {
       switch (event.type) {
         case "ready":
-          // Session đã connect; chờ lượt đầu tiên để lấy thông tin từ init.
-          break;
-
-        case "init":
-          // SystemMessage(init) mang model/tools/slash commands của phiên.
+          // get_server_info() trả sẵn model/tools/slash commands ngay khi connect.
           setSession({
             model: event.data.model ?? "",
             cwd: event.data.cwd ?? "",
             permissionMode: event.data.permission_mode ?? "",
             tools: event.data.tools ?? [],
             slashCommands: event.data.slash_commands ?? [],
+            outputStyle: event.data.output_style,
             claudeCodeVersion: event.data.claude_code_version,
+          });
+          break;
+
+        case "init":
+          // CLI gửi init một lần (backend đã lọc bản lặp). Chỉ bổ sung gì "ready"
+          // chưa có, để không ghi đè danh sách slash command có mô tả.
+          setSession((prev) => {
+            const base = prev ?? {
+              model: "",
+              cwd: "",
+              permissionMode: "",
+              tools: [],
+              slashCommands: [],
+            };
+            return {
+              ...base,
+              model: base.model || event.data.model || "",
+              cwd: base.cwd || event.data.cwd || "",
+              permissionMode: base.permissionMode || event.data.permission_mode || "",
+              tools: base.tools.length ? base.tools : (event.data.tools ?? []),
+              claudeCodeVersion: base.claudeCodeVersion || event.data.claude_code_version,
+            };
           });
           break;
 

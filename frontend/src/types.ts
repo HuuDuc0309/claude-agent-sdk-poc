@@ -72,6 +72,15 @@ export interface SessionInfo {
   cwd: string;
   permissionMode: string;
   tools: string[];
-  slashCommands: string[];
+  slashCommands: SlashCommand[];
   claudeCodeVersion?: string;
+  outputStyle?: string;
+}
+
+/** get_server_info() -> commands[]: có cả mô tả, không chỉ tên. */
+export interface SlashCommand {
+  name: string;
+  description?: string;
+  argumentHint?: string;
+  builtin?: boolean;
 }
