@@ -1,0 +1,88 @@
+"""Phase 1: gọi SDK một lần bằng `query()` rồi trả JSON.
+
+Đọc gì ở phase này:
+- `query()` là một async iterator; nó CẤT công cho tới khi nhận `ResultMessage`.
+- Mỗi message là dataclass: SystemMessage / AssistantMessage / UserMessage /
+  ResultMessage. Message gốc từ CLI được SDK parse sẵn thành các class này.
+- Muốn multi-turn phải truyền `resume=session_id` — `query()` spawn process mới
+  mỗi lần gọi, nên state chỉ giữ được qua session id trên đĩa.
+
+Đây là bản "thô" để bạn thấy SDK trả gì. Phase 2 sẽ thay nó bằng WebSocket +
+`ClaudeSDKClient` để có conversation thật và streaming.
+"""
+
+from __future__ import annotations
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ResultMessage,
+    SystemMessage,
+    TextBlock,
+    ThinkingBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
+    query,
+)
+from fastapi import APIRouter
+
+from app.config import settings
+from app.schemas import ChatRequest, ChatResponse, ContentItem
+
+router = APIRouter(prefix="/api", tags=["chat"])
+
+
+def _options(session_id: str | None) -> ClaudeAgentOptions:
+    return ClaudeAgentOptions(
+        cwd=settings.workdir,
+        model=settings.model,
+        permission_mode=settings.permission_mode,  # type: ignore[arg-type]
+        allowed_tools=settings.allowed_tools,
+        resume=session_id,  # None ở lần đầu, id ở các lần sau -> cùng conversation
+        # Nạp .claude/commands, CLAUDE.md, settings của thư mục workspace:
+        setting_sources=["project"],
+    )
+
+
+@router.post("/chat", response_model=ChatResponse)
+async def chat(req: ChatRequest) -> ChatResponse:
+    resp = ChatResponse(session_id=req.session_id or "", content=[])
+
+    async for msg in query(prompt=req.prompt, options=_options(req.session_id)):
+        if isinstance(msg, SystemMessage) and msg.subtype == "init":
+            resp.session_id = msg.data.get("session_id", resp.session_id)
+            resp.model = msg.data.get("model")
+            resp.tools = msg.data.get("tools", [])
+            resp.slash_commands = msg.data.get("slash_commands", [])
+
+        elif isinstance(msg, AssistantMessage):
+            for block in msg.content:
+                if isinstance(block, TextBlock):
+                    resp.content.append(ContentItem(kind="text", text=block.text))
+                elif isinstance(block, ThinkingBlock):
+                    resp.content.append(ContentItem(kind="thinking", text=block.thinking))
+                elif isinstance(block, ToolUseBlock):
+                    resp.content.append(
+                        ContentItem(kind="tool_use", text=f"{block.name}: {block.input}")
+                    )
+
+        elif isinstance(msg, UserMessage):
+            # Kết quả tool được gửi lại dưới dạng UserMessage chứa ToolResultBlock.
+            if isinstance(msg.content, list):
+                for block in msg.content:
+                    if isinstance(block, ToolResultBlock):
+                        resp.content.append(
+                            ContentItem(kind="tool_result", text=str(block.content)[:2000])
+                        )
+
+        elif isinstance(msg, ResultMessage):
+            resp.session_id = msg.session_id
+            resp.result = msg.result
+            resp.cost_usd = msg.total_cost_usd
+            resp.duration_ms = msg.duration_ms
+            resp.num_turns = msg.num_turns
+            resp.is_error = msg.is_error
+            resp.errors = msg.errors or []
+
+    return resp

@@ -27,7 +27,8 @@ class Settings:
 
     # --- Claude Code ---
     anthropic_api_key: str = os.getenv("ANTHROPIC_API_KEY", "")
-    model: str = os.getenv("AGENT_MODEL", "claude-opus-5-5")
+    # Để trống ("" ) = không ép model, CLI dùng ANTHROPIC_MODEL của môi trường.
+    model: str | None = os.getenv("AGENT_MODEL") or None
     permission_mode: str = os.getenv("AGENT_PERMISSION_MODE", "default")
 
     # cwd của subprocess Claude Code. Agent chỉ thấy thư mục này.

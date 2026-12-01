@@ -1,6 +1,6 @@
 """Dev helper: dump the installed Claude Agent SDK API surface.
 
-Run:  .\.venv\Scripts\python.exe tools\dump_api.py
+Run:  python tools/dump_api.py   (dùng venv)
 Kept in the repo as a reference for the SDK version actually installed.
 """
 
